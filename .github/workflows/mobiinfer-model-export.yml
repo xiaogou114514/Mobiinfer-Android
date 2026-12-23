@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - feature/model-export-saf
+      - feature/model-export-npu-saf
     paths:
       - "Android-App/MobiInfer-Android/**"
       - ".github/workflows/mobiinfer-model-export.yml"
@@ -39,44 +39,25 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Reuse the checksum-pinned official v0.5.11 native runtime. The normal
-      # source build intentionally disables Hexagon when the proprietary SDK
-      # is absent, which makes the app hide its NPU backend in the UI.
+      # The source build disables GGML_HEXAGON when the proprietary SDK is absent.
+      # Reuse the checksum-pinned official runtime so the NPU backend is retained.
       - name: Prepare official Qualcomm Hexagon runtime
         working-directory: Android-App/MobiInfer-Android
         run: |
           set -euo pipefail
           mkdir -p prebuilt-mobiinfer/arm64-v8a
           APK="$RUNNER_TEMP/MobiInfer-Android-v0.5.11.apk"
-          curl -fL --retry 4 --retry-delay 5 \\
-            -o "$APK" \\
-            "https://github.com/IPADS-SAI/Mobiinfer-Android/releases/download/v0.5.11/MobiInfer-Android-v0.5.11.apk"
+          curl -fL --retry 4 --retry-delay 5 -o "$APK" "https://github.com/IPADS-SAI/Mobiinfer-Android/releases/download/v0.5.11/MobiInfer-Android-v0.5.11.apk"
           echo "473265392dec2c1f1a2f9ab8b17b5f5150139cf34ba82abc64a7ff5d0d9bdd74  $APK" | sha256sum --check -
-          mapfile -t LIBS < <(unzip -Z1 "$APK" | grep '^lib/arm64-v8a/[^/]*\\.so      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: mobiinfer-model-export-debug
-          path: Android-App/MobiInfer-Android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
- | sort)
+          mapfile -t LIBS < <(unzip -Z1 "$APK" | grep -E '^lib/arm64-v8a/[^/]*[.]so$' | sort)
           test "${#LIBS[@]}" -gt 0
-          for entry in "${LIBS[@]}"; do
-            unzip -p "$APK" "$entry" > "prebuilt-mobiinfer/arm64-v8a/${entry##*/}"
-          done
-          for required in libmobiinfer.so libggml-hexagon.so libggml-htp-v79.so; do
-            test -s "prebuilt-mobiinfer/arm64-v8a/$required" || {
-              echo "Missing required NPU runtime library: $required" >&2
-              exit 1
-            }
-          done
+          for entry in "${LIBS[@]}"; do unzip -p "$APK" "$entry" > "prebuilt-mobiinfer/arm64-v8a/${entry##*/}"; done
+          for required in libmobiinfer.so libggml-hexagon.so libggml-htp-v79.so; do test -s "prebuilt-mobiinfer/arm64-v8a/$required" || { echo "Missing required NPU runtime library: $required" >&2; exit 1; }; done
           echo "Prepared ${#LIBS[@]} official ARM64 native libraries, including Hexagon v79."
 
       - name: Build debug APK with NPU runtime and model export
         working-directory: Android-App/MobiInfer-Android
-        run: |
-          ./gradlew --no-daemon :app:assembleDebug \\
-            -PmobiInfer.prebuiltNative=prebuilt-mobiinfer
+        run: ./gradlew --no-daemon :app:assembleDebug -PmobiInfer.prebuiltNative=prebuilt-mobiinfer
 
       - name: Verify packaged Qualcomm NPU libraries
         working-directory: Android-App/MobiInfer-Android
@@ -84,18 +65,13 @@ jobs:
           set -euo pipefail
           APK="$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' | head -n 1)"
           test -n "$APK" && test -s "$APK"
-          for lib in libmobiinfer.so libggml-hexagon.so libggml-htp-v79.so; do
-            unzip -Z1 "$APK" | grep -Fxq "lib/arm64-v8a/$lib" || {
-              echo "APK is missing Qualcomm NPU library: $lib" >&2
-              exit 1
-            }
-          done
+          for lib in libmobiinfer.so libggml-hexagon.so libggml-htp-v79.so; do unzip -Z1 "$APK" | grep -Fxq "lib/arm64-v8a/$lib" || { echo "APK is missing Qualcomm NPU library: $lib" >&2; exit 1; }; done
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: mobiinfer-model-export-debug
+          name: mobiinfer-model-export-npu-debug
           path: Android-App/MobiInfer-Android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14

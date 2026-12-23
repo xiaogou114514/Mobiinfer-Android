@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -74,6 +75,11 @@ import kotlin.math.roundToInt
  * or when the user starts the local API.
  */
 class ModelManagerActivity : AppCompatActivity() {
+
+    private val exportModelsTreeLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) beginModelExport(uri)
+        }
 
     private lateinit var recyclerModels: RecyclerView
     private lateinit var sliderImageScale: Slider
@@ -150,6 +156,18 @@ class ModelManagerActivity : AppCompatActivity() {
 
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         toolbar.setNavigationOnClickListener { finish() }
+        toolbar.menu.add(0, 7401, 100, "导出模型").setShowAsAction(0)
+        toolbar.setOnMenuItemClickListener { item ->
+            if (item.itemId == 7401) {
+                AlertDialog.Builder(this)
+                    .setTitle("导出模型")
+                    .setMessage("导出会把应用私有目录中的模型复制到你选择的文件夹，原文件不会删除。模型约 27GB，目标位置需要有足够的额外可用空间。")
+                    .setPositiveButton("选择文件夹") { _, _ -> exportModelsTreeLauncher.launch(null) }
+                    .setNegativeButton("取消", null)
+                    .show()
+                true
+            } else false
+        }
         updateBackendSubtitle(toolbar)
 
         val toggle = findViewById<MaterialButtonToggleGroup>(R.id.toggle_config_mode)
@@ -206,6 +224,61 @@ class ModelManagerActivity : AppCompatActivity() {
         refreshImageToolSwitch()
         observeDownloads()
         observeBackendChanges(toolbar)
+    }
+
+    private fun beginModelExport(treeUri: Uri) {
+        val status = TextView(this).apply {
+            text = "正在准备模型文件…"
+            setPadding(48, 32, 48, 32)
+            textSize = 14f
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("正在导出模型")
+            .setView(status)
+            .setCancelable(false)
+            .create()
+        dialog.show()
+
+        runCatching {
+            contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }.onFailure { Log.w(TAG, "Could not persist export folder permission", it) }
+
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        lifecycleScope.launch {
+            try {
+                val count = ModelExportCoordinator.export(applicationContext, treeUri) { progress ->
+                    val percent = if (progress.totalBytes > 0L) {
+                        (progress.copiedBytes * 100L / progress.totalBytes).coerceIn(0L, 100L)
+                    } else 0L
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            status.text = "正在复制：" + progress.currentFile + "\n已完成 " + percent + "%\n" +
+                                (progress.copiedBytes / (1024L * 1024L)) + " / " +
+                                (progress.totalBytes / (1024L * 1024L)) + " MB"
+                        }
+                    }
+                }
+                if (!isFinishing && !isDestroyed) {
+                    dialog.dismiss()
+                    Toast.makeText(this@ModelManagerActivity, "导出完成，共 " + count + " 个文件。", Toast.LENGTH_LONG).show()
+                }
+            } catch (error: Exception) {
+                Log.e(TAG, "Model export failed", error)
+                if (!isFinishing && !isDestroyed) {
+                    dialog.dismiss()
+                    AlertDialog.Builder(this@ModelManagerActivity)
+                        .setTitle("导出未完成")
+                        .setMessage(error.message ?: "发生未知错误。原模型文件没有被删除。")
+                        .setPositiveButton("确定", null)
+                        .show()
+                }
+            } finally {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
     }
 
     private fun setupLocalApiSettings() {

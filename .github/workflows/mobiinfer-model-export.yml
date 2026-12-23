@@ -34,7 +34,7 @@ jobs:
           packages: ""
 
       - name: Install Android build tools
-        run: sdkmanager "platforms;android-36" "platforms;android-36-ext1" "build-tools;36.0.0" "cmake;4.1.2" "ndk;27.0.12077973"
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "cmake;4.1.2" "ndk;27.0.12077973"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

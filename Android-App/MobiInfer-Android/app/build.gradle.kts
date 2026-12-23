@@ -66,6 +66,20 @@ val hexagonSdkRoot = System.getenv("HEXAGON_SDK_ROOT")?.trim()?.takeIf { it.isNo
     }
 }
 
+// Optional, checksum-verified native runtime extracted from the official v0.5.11 APK.
+// This keeps the Qualcomm Hexagon backend and DSP skels without requiring the proprietary SDK in CI.
+val prebuiltMobiInferNative = providers.gradleProperty("mobiInfer.prebuiltNative").orNull
+    ?.let { rootProject.file(it) }
+    ?.also {
+        require(File(it, "arm64-v8a/libmobiinfer.so").isFile) {
+            "Prebuilt MobiInfer runtime is incomplete: missing arm64-v8a/libmobiinfer.so"
+        }
+        require(File(it, "arm64-v8a/libggml-hexagon.so").isFile &&
+            File(it, "arm64-v8a/libggml-htp-v79.so").isFile) {
+            "Prebuilt MobiInfer runtime is missing Qualcomm Hexagon HTP libraries"
+        }
+    }
+
 android {
     namespace = "com.mobiinfer.demo"
     compileSdk = 36
@@ -102,7 +116,7 @@ android {
             abiFilters.add("arm64-v8a")
         }
 
-        externalNativeBuild {
+        if (prebuiltMobiInferNative == null) externalNativeBuild {
             cmake {
                 arguments += "-DCMAKE_BUILD_TYPE=Release"
                 arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
@@ -270,11 +284,16 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "4.1.2"
+    if (prebuiltMobiInferNative == null) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "4.1.2"
+            }
         }
+    } else {
+        sourceSets["main"].jniLibs.srcDir(prebuiltMobiInferNative)
+        logger.lifecycle("Using prebuilt MobiInfer native runtime from ${prebuiltMobiInferNative}")
     }
     buildFeatures {
         viewBinding = true
@@ -287,8 +306,8 @@ android {
 
     packaging {
         jniLibs {
-            // SDK builds stage these in src/main/jniLibs, which survives clean.
-            if (hexagonSdkRoot == null) {
+            // CPU-only source builds omit HTP; an official prebuilt bundle includes it.
+            if (hexagonSdkRoot == null && prebuiltMobiInferNative == null) {
                 excludes.addAll(listOf(
                     "**/libggml-htp-*.so", "**/libggml-hexagon.so",
                     "**/libimagegen.so", "**/libstable-diffusion.so",

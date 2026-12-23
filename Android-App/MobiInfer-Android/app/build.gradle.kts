@@ -68,11 +68,7 @@ val hexagonSdkRoot = System.getenv("HEXAGON_SDK_ROOT")?.trim()?.takeIf { it.isNo
 
 android {
     namespace = "com.mobiinfer.demo"
-    compileSdk {
-        version = release(36) {
-            minorApiLevel = 1
-        }
-    }
+    compileSdk = 36
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
